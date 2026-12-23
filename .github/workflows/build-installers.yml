@@ -98,7 +98,10 @@ jobs:
         if: matrix.platform == 'macOS'
         shell: bash
         run: |
-          mapfile -t apps < <(find release -type d -name 'ShowDeck Pro.app' -print | sort)
+          apps=()
+          while IFS= read -r app; do
+            apps+=("$app")
+          done < <(find release -type d -name 'ShowDeck Pro.app' -print | sort)
           if [ "${#apps[@]}" -ne 2 ]; then
             printf 'Expected two macOS app bundles, found %s\n' "${#apps[@]}" >&2
             exit 1
