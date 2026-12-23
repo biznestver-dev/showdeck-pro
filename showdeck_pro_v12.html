@@ -3091,20 +3091,24 @@
       if (index < 0 || index >= state.cues.length) return;
       state.currentIndex = index;
       const windowCues = [state.cues[index], state.cues[index + 1]].filter(cue => cue?.type === 'window');
-      Promise.allSettled(windowCues.map(cue => connectWindowCapture(cue))).then(results => {
-        const failed = results.find(result => result.status === 'rejected');
-        if (failed) showBanner(failed.reason.message);
+      const refreshMonitors = () => {
         updateMonitors();
         syncOutputWindow();
-      });
+      };
+      if (windowCues.length > 0) {
+        Promise.allSettled(windowCues.map(cue => connectWindowCapture(cue))).then(results => {
+          const failed = results.find(result => result.status === 'rejected');
+          if (failed) showBanner(failed.reason.message);
+          refreshMonitors();
+        });
+      }
 
       if (!state.timerRunning && index > 0) {
         startShowTimer();
       }
 
       renderPlaylist();
-      updateMonitors();
-      syncOutputWindow();
+      if (windowCues.length === 0) refreshMonitors();
     }
 
     function nextCue() {
@@ -3328,7 +3332,9 @@
 
     function playActiveVideo() {
       if (state.videoElementPgm) {
+        const video = state.videoElementPgm;
         state.videoElementPgm.play().catch(error => {
+          if (video !== state.videoElementPgm || error?.name === 'AbortError') return;
           const cue = state.cues[state.currentIndex];
           showVideoPlaybackError(cue?.title || 'видео', state.videoElementPgm?.error?.code, error.message);
         });
