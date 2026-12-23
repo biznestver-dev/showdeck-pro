@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } = require('electron');
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, net, protocol, shell } = require('electron');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -89,6 +89,8 @@ function registerAppProtocol() {
   });
 }
 
+ipcMain.handle('showdeck:app-version', () => app.getVersion());
+
 ipcMain.handle('showdeck:save-project', async (event, data, suggestedName) => {
   if (!(data instanceof Uint8Array)) {
     throw new TypeError('Invalid project data.');
@@ -153,6 +155,25 @@ ipcMain.handle('showdeck:remove-font', async (_event, id) => {
     fs.rm(dataPath, { force: true }),
     fs.rm(metadataPath, { force: true })
   ]);
+});
+
+ipcMain.handle('showdeck:list-window-sources', async (event) => {
+  assertMainWindow(event);
+  const sources = await desktopCapturer.getSources({
+    types: ['window'],
+    thumbnailSize: { width: 320, height: 180 },
+    fetchWindowIcons: true
+  });
+  const appWindowIds = new Set(BrowserWindow.getAllWindows().map(window => `window:${window.id}:0`));
+
+  return sources
+    .filter(source => !appWindowIds.has(source.id) && source.name.trim())
+    .map(source => ({
+      id: source.id,
+      name: source.name,
+      thumbnail: source.thumbnail.isEmpty() ? null : source.thumbnail.toDataURL(),
+      appIcon: source.appIcon && !source.appIcon.isEmpty() ? source.appIcon.toDataURL() : null
+    }));
 });
 
 ipcMain.handle('showdeck:vlc-output-open', async (event, media) => {

@@ -125,6 +125,7 @@
         <div>
           <div class="font-bold text-sm tracking-tight text-white flex items-center gap-1.5">
             SHOWDECK <span class="text-[10px] font-mono bg-blue-500/20 text-blue-400 px-1.5 py-0.5 rounded border border-blue-500/30">PRO</span>
+            <span id="appVersionLabel" class="text-[10px] font-mono text-gray-500">v—</span>
           </div>
           <div class="text-[10px] text-gray-400 leading-none">PDF • PPTX • MP4 / MOV / WEBM / MKV</div>
         </div>
@@ -140,6 +141,11 @@
         <span>Добавить файлы</span>
         <input id="fileInput" type="file" multiple accept=".pdf,.pptx,.mp4,.webm,.mov,.m4v,.mkv,.avi,.ogv,.3gp,.ts,.mts,.m2ts,.flv,.wmv,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.ttf,.otf,.woff,.woff2" class="hidden" />
       </label>
+
+      <button id="addWindowSourceBtn" title="Добавить живой захват окна приложения" class="bg-broadcast-card hover:bg-gray-800 border border-broadcast-border text-gray-200 text-xs font-medium px-2.5 py-2 rounded-lg flex items-center gap-1.5 transition">
+        <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 5.25h16.5v10.5H3.75V5.25zm4.5 13.5h7.5M12 15.75v3" /></svg>
+        <span class="hidden xl:inline">Окно приложения</span>
+      </button>
 
       <button id="transcodeVideoBtn" title="Создать совместимую копию MP4 (H.264 + AAC), не изменяя оригинал" class="bg-broadcast-card hover:bg-gray-800 border border-broadcast-border text-gray-200 text-xs font-medium px-2.5 py-2 rounded-lg flex items-center gap-1.5 transition">
         <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75h15m-15 0L9 8.25m-4.5 4.5L9 17.25M19.5 5.25v13.5" /></svg>
@@ -495,7 +501,25 @@
     </section>
   </main>
 
-  <!-- FONT MANAGER MODAL -->
+  <!-- Window Capture Source Modal -->
+  <div id="windowSourceModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-broadcast-panel border border-broadcast-border rounded-2xl shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-broadcast-border flex items-center justify-between bg-broadcast-card/50">
+        <div>
+          <div class="text-sm font-bold text-white">Добавить окно приложения</div>
+          <div class="text-[11px] text-gray-400 mt-0.5">Выберите запущенное приложение. Его содержимое будет транслироваться в реальном времени.</div>
+        </div>
+        <button id="closeWindowSourceModalBtn" class="text-gray-400 hover:text-white p-1.5 rounded-lg hover:bg-gray-800">✕</button>
+      </div>
+      <div class="p-4 border-b border-broadcast-border flex items-center justify-between gap-3">
+        <div id="windowSourceStatus" class="text-xs text-gray-400">Поиск открытых окон…</div>
+        <button id="refreshWindowSourcesBtn" class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg text-xs font-medium">Обновить список</button>
+      </div>
+      <div id="windowSourceList" class="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <!-- Font Manager Modal -->
   <div id="fontModal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
     <div class="bg-broadcast-panel border border-broadcast-border rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
       <!-- Modal Header -->
@@ -618,6 +642,8 @@
       isLocalFullscreen: false,
       outputWindow: null,
       videoElementPgm: null,
+      windowVideoElementPgm: null,
+      windowStreams: new Map(),
       draggedCueId: null,
       timerSeconds: 0,
       timerRunning: false,
@@ -653,6 +679,12 @@
     // ==========================================
     const dom = {
       fileInput: document.getElementById('fileInput'),
+      addWindowSourceBtn: document.getElementById('addWindowSourceBtn'),
+      windowSourceModal: document.getElementById('windowSourceModal'),
+      closeWindowSourceModalBtn: document.getElementById('closeWindowSourceModalBtn'),
+      refreshWindowSourcesBtn: document.getElementById('refreshWindowSourcesBtn'),
+      windowSourceStatus: document.getElementById('windowSourceStatus'),
+      windowSourceList: document.getElementById('windowSourceList'),
       transcodeVideoBtn: document.getElementById('transcodeVideoBtn'),
       transcodeModal: document.getElementById('transcodeModal'),
       transcodeStatus: document.getElementById('transcodeStatus'),
@@ -759,11 +791,204 @@
       ovCenterPosBtn: document.getElementById('ovCenterPosBtn')
     };
 
+    window.showDeckLiveStreams = state.windowStreams;
+
+    if (window.showDeckDesktop?.appVersion) {
+      window.showDeckDesktop.appVersion()
+        .then(version => {
+          document.getElementById('appVersionLabel').textContent = `v${version}`;
+          document.getElementById('appVersionLabel').title = `ShowDeck Pro ${version}`;
+        })
+        .catch(() => {
+          document.getElementById('appVersionLabel').classList.add('hidden');
+        });
+    } else {
+      document.getElementById('appVersionLabel').classList.add('hidden');
+    }
+
     // ==========================================
     // 3. UTILITY FUNCTIONS
     // ==========================================
     function generateId() {
       return 'cue_' + Math.random().toString(36).substring(2, 9);
+    }
+
+    function stopWindowCapture(cue, keepStopped = true) {
+      const stream = state.windowStreams.get(cue.id);
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        state.windowStreams.delete(cue.id);
+      }
+      cue.captureActive = false;
+      cue.captureError = null;
+      cue.captureStopped = keepStopped;
+    }
+
+    async function connectWindowCapture(cue, force = false) {
+      if (!window.showDeckDesktop?.listWindowSources) {
+        throw new Error('Захват окон доступен только в установленном приложении ShowDeck Pro.');
+      }
+      if (state.windowStreams.has(cue.id) && !force) return state.windowStreams.get(cue.id);
+      if (cue.captureStopped && !force) return null;
+
+      const sources = await window.showDeckDesktop.listWindowSources();
+      let source = sources.find(item => item.id === cue.windowSourceId);
+      if (!source && cue.windowSourceName) {
+        source = sources.find(item => item.name === cue.windowSourceName);
+      }
+      if (!source) {
+        cue.captureActive = false;
+        cue.captureError = 'Окно закрыто или недоступно';
+        renderPlaylist();
+        throw new Error(`Окно «${cue.windowSourceName || cue.title}» не найдено. Откройте его и повторите подключение.`);
+      }
+
+      stopWindowCapture(cue, false);
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            mandatory: {
+              chromeMediaSource: 'desktop',
+              chromeMediaSourceId: source.id,
+              minFrameRate: 15,
+              maxFrameRate: 30
+            }
+          }
+        });
+        cue.windowSourceId = source.id;
+        cue.captureActive = true;
+        cue.captureStopped = false;
+        cue.captureError = null;
+        cue.thumb = source.thumbnail || cue.thumb;
+        state.windowStreams.set(cue.id, stream);
+        stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+          if (state.windowStreams.get(cue.id) !== stream) return;
+          state.windowStreams.delete(cue.id);
+          cue.captureActive = false;
+          cue.captureError = 'Соединение с окном потеряно';
+          renderPlaylist();
+          updateMonitors();
+          syncOutputWindow();
+        });
+        return stream;
+      } catch (error) {
+        cue.captureActive = false;
+        cue.captureError = error.name === 'NotAllowedError'
+          ? 'Нет разрешения на захват окна'
+          : 'Не удалось подключиться к окну';
+        throw new Error(`${cue.captureError}. Проверьте разрешение «Запись экрана» в настройках системы.`);
+      }
+    }
+
+    async function toggleWindowCapture(cue) {
+      if (cue.captureActive && state.windowStreams.has(cue.id)) {
+        stopWindowCapture(cue, true);
+      } else {
+        await connectWindowCapture(cue, true);
+      }
+      renderPlaylist();
+      updateMonitors();
+      syncOutputWindow();
+    }
+
+    function appendWindowVideo(container, cue, className = 'w-full h-full object-contain') {
+      const stream = state.windowStreams.get(cue.id);
+      if (!stream) {
+        const placeholder = document.createElement('div');
+        placeholder.className = 'text-xs text-amber-300 font-mono text-center px-4';
+        placeholder.textContent = cue.captureStopped ? 'ЗАХВАТ ОСТАНОВЛЕН' : 'ОКНО НЕДОСТУПНО';
+        container.appendChild(placeholder);
+        return null;
+      }
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      video.autoplay = true;
+      video.playsInline = true;
+      video.muted = true;
+      video.className = className;
+      video.addEventListener('loadedmetadata', () => video.play().catch(() => {}));
+      container.appendChild(video);
+      return video;
+    }
+
+    async function refreshWindowSources() {
+      if (!window.showDeckDesktop?.listWindowSources) {
+        dom.windowSourceStatus.textContent = 'Захват окон доступен только в установленном приложении.';
+        dom.windowSourceList.innerHTML = '';
+        return;
+      }
+      dom.refreshWindowSourcesBtn.disabled = true;
+      dom.windowSourceStatus.textContent = 'Поиск открытых окон…';
+      dom.windowSourceList.innerHTML = '';
+      try {
+        const sources = await window.showDeckDesktop.listWindowSources();
+        dom.windowSourceStatus.textContent = sources.length
+          ? `Найдено окон: ${sources.length}`
+          : 'Открытых окон для захвата не найдено.';
+
+        for (const source of sources) {
+          const card = document.createElement('button');
+          card.className = 'text-left rounded-xl border border-broadcast-border bg-broadcast-card hover:border-cyan-500/70 hover:bg-cyan-950/15 overflow-hidden transition';
+          const preview = document.createElement('div');
+          preview.className = 'aspect-video bg-black flex items-center justify-center';
+          if (source.thumbnail) {
+            const img = document.createElement('img');
+            img.src = source.thumbnail;
+            img.className = 'w-full h-full object-contain';
+            preview.appendChild(img);
+          } else {
+            preview.textContent = 'Без превью';
+            preview.className += ' text-xs text-gray-500';
+          }
+          const details = document.createElement('div');
+          details.className = 'p-2.5';
+          const title = document.createElement('div');
+          title.className = 'text-xs font-semibold text-gray-100 truncate';
+          title.textContent = source.name;
+          const hint = document.createElement('div');
+          hint.className = 'text-[10px] text-cyan-400 mt-1';
+          hint.textContent = 'Добавить как живой источник';
+          details.append(title, hint);
+          card.append(preview, details);
+          card.addEventListener('click', async () => {
+            card.disabled = true;
+            dom.windowSourceStatus.textContent = `Подключение к «${source.name}»…`;
+            const cue = {
+              id: generateId(),
+              type: 'window',
+              formatBadge: 'WINDOW',
+              title: source.name,
+              subtitle: 'Живой захват окна приложения',
+              windowSourceId: source.id,
+              windowSourceName: source.name,
+              captureActive: false,
+              captureStopped: false,
+              captureError: null,
+              src: null,
+              fileObj: null,
+              thumb: source.thumbnail,
+              duration: null,
+              loop: false
+            };
+            try {
+              await connectWindowCapture(cue);
+              state.cues.push(cue);
+              dom.windowSourceModal.classList.add('hidden');
+              renderPlaylist();
+              goToCue(state.cues.length - 1);
+            } catch (error) {
+              dom.windowSourceStatus.textContent = error.message;
+              card.disabled = false;
+            }
+          });
+          dom.windowSourceList.appendChild(card);
+        }
+      } catch (error) {
+        dom.windowSourceStatus.textContent = error.message;
+      } finally {
+        dom.refreshWindowSourcesBtn.disabled = false;
+      }
     }
 
     function showBanner(msg, showFontBtn = false) {
@@ -1599,6 +1824,7 @@
       }
 
       state.cues.forEach(cue => {
+        if (cue.type === 'window') stopWindowCapture(cue, true);
         if (cue.src?.startsWith('blob:')) URL.revokeObjectURL(cue.src);
         if (cue.thumb?.startsWith('blob:') && cue.thumb !== cue.src) URL.revokeObjectURL(cue.thumb);
       });
@@ -1615,6 +1841,18 @@
       updateFontManagerUI();
       updateMonitors();
       toggleBlackout(manifest.isBlackout === true);
+      const windowsToReconnect = restoredCues.filter((cue, index) =>
+        cue.type === 'window' &&
+        !cue.captureStopped &&
+        (index === state.currentIndex || index === state.currentIndex + 1)
+      );
+      Promise.allSettled(windowsToReconnect.map(cue => connectWindowCapture(cue))).then(results => {
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) showBanner(failed.reason.message);
+        renderPlaylist();
+        updateMonitors();
+        syncOutputWindow();
+      });
       setProgress(false);
       showBanner(`Проект открыт: загружено слайдов — ${state.cues.length}.`);
     }
@@ -2717,6 +2955,7 @@
         let badgeStyle = 'bg-gray-800 text-gray-300';
         if (cue.formatBadge === 'PDF') badgeStyle = 'bg-rose-500/20 text-rose-300 border border-rose-500/30';
         if (cue.formatBadge === 'PPTX') badgeStyle = 'bg-orange-500/20 text-orange-300 border border-orange-500/30';
+        if (cue.type === 'window') badgeStyle = 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30';
         if (cue.type === 'video' || ['MP4', 'MOV', 'WEBM', 'MKV', 'AVI', 'M4V', 'VIDEO', 'PPTX-VID'].includes(cue.formatBadge)) badgeStyle = 'bg-blue-500/20 text-blue-300 border border-blue-500/30';
         if (cue.formatBadge === 'BLK') badgeStyle = 'bg-black text-gray-400 border border-gray-700';
 
@@ -2741,8 +2980,12 @@
               ${isNext ? '<span class="text-[9px] font-bold uppercase text-emerald-400">NEXT</span>' : ''}
             </div>
             <div class="text-xs font-medium text-gray-100 truncate mt-0.5">${cue.title}</div>
-            <div class="text-[10px] text-gray-400 truncate">${cue.subtitle}</div>
+            <div class="text-[10px] ${cue.captureError ? 'text-amber-400' : 'text-gray-400'} truncate">${cue.captureError || cue.subtitle}</div>
           </div>
+          ${cue.type === 'window' ? `
+            <button class="rename-window-cue-btn opacity-0 group-hover:opacity-100 p-1.5 text-gray-500 hover:text-cyan-300 rounded transition" title="Переименовать источник">✎</button>
+            <button class="toggle-window-cue-btn opacity-0 group-hover:opacity-100 p-1.5 ${cue.captureActive ? 'text-emerald-400 hover:text-red-400' : 'text-amber-400 hover:text-emerald-300'} rounded transition" title="${cue.captureActive ? 'Остановить захват' : 'Возобновить захват'}">${cue.captureActive ? '■' : '▶'}</button>
+          ` : ''}
           <button class="delete-cue-btn opacity-0 group-hover:opacity-100 p-1.5 text-gray-500 hover:text-red-400 rounded transition" title="Удалить из плейлиста">
             ✕
           </button>
@@ -2752,6 +2995,22 @@
           if (e.target.closest('.delete-cue-btn')) {
             e.stopPropagation();
             removeCue(index);
+            return;
+          }
+          if (e.target.closest('.rename-window-cue-btn')) {
+            e.stopPropagation();
+            const newTitle = window.prompt('Название источника:', cue.title);
+            if (newTitle?.trim()) {
+              cue.title = newTitle.trim();
+              renderPlaylist();
+              updateMonitors();
+              syncOutputWindow();
+            }
+            return;
+          }
+          if (e.target.closest('.toggle-window-cue-btn')) {
+            e.stopPropagation();
+            toggleWindowCapture(cue).catch(error => showBanner(error.message));
             return;
           }
           goToCue(index);
@@ -2812,6 +3071,8 @@
     }
 
     function removeCue(index) {
+      const [removedCue] = state.cues.slice(index, index + 1);
+      if (removedCue?.type === 'window') stopWindowCapture(removedCue, true);
       state.cues.splice(index, 1);
       if (state.cues.length === 0) {
         state.currentIndex = -1;
@@ -2829,6 +3090,13 @@
     function goToCue(index) {
       if (index < 0 || index >= state.cues.length) return;
       state.currentIndex = index;
+      const windowCues = [state.cues[index], state.cues[index + 1]].filter(cue => cue?.type === 'window');
+      Promise.allSettled(windowCues.map(cue => connectWindowCapture(cue))).then(results => {
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) showBanner(failed.reason.message);
+        updateMonitors();
+        syncOutputWindow();
+      });
 
       if (!state.timerRunning && index > 0) {
         startShowTimer();
@@ -2926,6 +3194,7 @@
       dom.pgmStageContent.innerHTML = '';
       dom.localFullscreenStage.innerHTML = '';
       state.videoElementPgm = null;
+      state.windowVideoElementPgm = null;
 
       if (!pgmCue) {
         dom.pgmCueIndex.textContent = 'CUE 0 / 0';
@@ -2952,6 +3221,12 @@
 
           const fsImg = img.cloneNode();
           dom.localFullscreenStage.appendChild(fsImg);
+        } else if (pgmCue.type === 'window') {
+          dom.videoControlBar.classList.add('hidden');
+          state.windowVideoElementPgm = appendWindowVideo(
+            state.isLocalFullscreen ? dom.localFullscreenStage : dom.pgmStageContent,
+            pgmCue
+          );
         } else if (pgmCue.type === 'video') {
           dom.videoControlBar.classList.remove('hidden');
           dom.vidLoopCheck.checked = !!pgmCue.loop;
@@ -3023,6 +3298,8 @@
 
         if (pvwCue.type === 'blackout') {
           dom.pvwStageContent.innerHTML = `<div class="text-xs text-gray-600 font-mono">BLACKOUT CUE</div>`;
+        } else if (pvwCue.type === 'window') {
+          appendWindowVideo(dom.pvwStageContent, pvwCue);
         } else if (pvwCue.type === 'image') {
           const img = document.createElement('img');
           img.src = pvwCue.src;
@@ -3314,7 +3591,9 @@
         return;
       }
 
-      const uniqueKey = msg.cue.id + '_' + (msg.cue.src ? msg.cue.src.slice(0, 64) : '');
+      const uniqueKey = msg.cue.id + '_' +
+        (msg.cue.type === 'window' ? String(msg.cue.captureActive) + '_' + String(msg.cue.captureStopped) : '') +
+        (msg.cue.src ? msg.cue.src.slice(0, 64) : '');
       if (currentCueSrc === uniqueKey) {
         if (currentVlcKey) return;
         return;
@@ -3331,6 +3610,22 @@
         const img = document.createElement('img');
         img.src = msg.cue.fileObj ? URL.createObjectURL(msg.cue.fileObj) : msg.cue.src;
         stage.appendChild(img);
+      } else if (msg.cue.type === 'window') {
+        const stream = window.opener?.showDeckLiveStreams?.get(msg.cue.id);
+        if (stream) {
+          const video = document.createElement('video');
+          video.srcObject = stream;
+          video.autoplay = true;
+          video.playsInline = true;
+          video.muted = true;
+          video.addEventListener('loadedmetadata', () => video.play().catch(() => {}));
+          stage.appendChild(video);
+        } else {
+          const status = document.createElement('div');
+          status.style.cssText = 'color:#fbbf24;font:12px monospace;text-align:center;padding:24px';
+          status.textContent = msg.cue.captureStopped ? 'ЗАХВАТ ОКНА ОСТАНОВЛЕН' : 'ОКНО НЕДОСТУПНО';
+          stage.appendChild(status);
+        }
       } else if (msg.cue.type === 'video') {
         queueVlcOpen(msg.cue, msg, uniqueKey);
       }
@@ -3485,7 +3780,7 @@
     // 11. LOCAL FULLSCREEN MODE
     // ==========================================
     function moveActiveVideoToFullscreenStage() {
-      const video = state.videoElementPgm;
+      const video = state.videoElementPgm || state.windowVideoElementPgm;
       if (!video) return;
       const target = state.isLocalFullscreen ? dom.localFullscreenStage : dom.pgmStageContent;
       if (video.parentElement !== target) target.appendChild(video);
@@ -3565,6 +3860,18 @@
       handleFiles(e.target.files);
       e.target.value = '';
     });
+
+    dom.addWindowSourceBtn.addEventListener('click', () => {
+      dom.windowSourceModal.classList.remove('hidden');
+      refreshWindowSources();
+    });
+    dom.closeWindowSourceModalBtn.addEventListener('click', () => {
+      dom.windowSourceModal.classList.add('hidden');
+    });
+    dom.windowSourceModal.addEventListener('click', (e) => {
+      if (e.target === dom.windowSourceModal) dom.windowSourceModal.classList.add('hidden');
+    });
+    dom.refreshWindowSourcesBtn.addEventListener('click', refreshWindowSources);
 
     let transcodeInProgress = false;
     dom.transcodeVideoBtn.addEventListener('click', async () => {
@@ -3744,6 +4051,7 @@
     document.getElementById('addBlackoutBtn').addEventListener('click', () => addBlackoutCue(true));
     document.getElementById('loadDemoBtn').addEventListener('click', loadDemoDeck);
     document.getElementById('clearListBtn').addEventListener('click', () => {
+      state.cues.filter(cue => cue.type === 'window').forEach(cue => stopWindowCapture(cue, true));
       state.cues = [];
       state.pptxDecks = [];
       state.currentIndex = -1;

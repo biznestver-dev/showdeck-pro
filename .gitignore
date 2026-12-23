@@ -2,3 +2,4 @@ node_modules/
 app-build/
 release/
 vlc-runtime/
+.DS_Store
