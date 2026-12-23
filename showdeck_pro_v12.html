@@ -3422,7 +3422,7 @@
   <div id="stage"></div>
   <div id="outputOverlayTimer" style="display:none; position:fixed; z-index:15; transition: color 0.7s ease; cursor:move; user-select:none; font-family:'JetBrains Mono', monospace; font-weight:700; line-height:1; transform:translate(-50%, -50%); white-space:nowrap;"></div>
   <div id="blackout"></div>
-  <button id="fsPrompt" onclick="window.showDeckVlcOutput.fullscreen().then(() => { this.style.display='none'; }).catch(error => { if (window.opener && typeof window.opener.showVideoPlaybackError === 'function') window.opener.showVideoPlaybackError('видео', null, error.message); });">
+  <button id="fsPrompt" onclick="if (window.showDeckVlcOutput) { window.showDeckVlcOutput.fullscreen().then(() => { this.style.display='none'; }).catch(error => { if (window.opener && typeof window.opener.showVideoPlaybackError === 'function') window.opener.showVideoPlaybackError('видео', null, error.message); }); } else if (document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen(); this.style.display='none'; }">
     ⛶ Развернуть вывод на весь экран (F11)
   </button>
 
@@ -3437,6 +3437,8 @@
     let vlcOpenSequence = 0;
     let vlcOpenQueue = Promise.resolve();
     let nativeFullscreen = false;
+    let fallbackVideo = null;
+    let fallbackVideoUrl = null;
 
     function reportVlcError(title, error) {
       if (window.opener && typeof window.opener.showVideoPlaybackError === 'function') {
@@ -3446,9 +3448,52 @@
 
     function sendVlcAction(payload, title = currentVideoTitle) {
       vlcOpenQueue = vlcOpenQueue
-        .then(() => window.showDeckVlcOutput.action(payload))
+        .then(() => {
+          if (!window.showDeckVlcOutput?.action) {
+            throw new Error('Нативный видеовывод недоступен.');
+          }
+          return window.showDeckVlcOutput.action(payload);
+        })
         .catch(error => reportVlcError(title, error));
       return vlcOpenQueue;
+    }
+
+    function clearFallbackVideo() {
+      if (fallbackVideo) {
+        fallbackVideo.pause();
+        fallbackVideo.remove();
+        fallbackVideo = null;
+      }
+      if (fallbackVideoUrl) {
+        URL.revokeObjectURL(fallbackVideoUrl);
+        fallbackVideoUrl = null;
+      }
+    }
+
+    function startFallbackVideo(cue, msg) {
+      clearFallbackVideo();
+      const video = document.createElement('video');
+      const source = cue.fileObj ? URL.createObjectURL(cue.fileObj) : cue.src;
+      if (cue.fileObj) fallbackVideoUrl = source;
+      video.src = source;
+      video.autoplay = true;
+      video.playsInline = true;
+      video.controls = false;
+      video.loop = !!cue.loop;
+      video.muted = !!msg.muteOutput;
+      video.volume = Math.max(0, Math.min(1, Number(msg.volume ?? 1)));
+      video.addEventListener('loadedmetadata', () => {
+        if (msg.currentTime > 0 && Number.isFinite(video.duration)) {
+          video.currentTime = Math.min(msg.currentTime, Math.max(0, video.duration - 0.05));
+        }
+        if (!msg.isPlaying) video.pause();
+      }, { once: true });
+      video.addEventListener('error', () => {
+        reportVlcError(cue.title, new Error('Запасной видеодекодер также не смог открыть файл.'));
+      });
+      fallbackVideo = video;
+      stage.appendChild(video);
+      if (msg.isPlaying) video.play().catch(error => reportVlcError(cue.title, error));
     }
 
     function queueVlcOpen(cue, msg, uniqueKey) {
@@ -3468,6 +3513,9 @@
         }
 
         if (sequence !== vlcOpenSequence) return;
+        if (!window.showDeckVlcOutput?.open) {
+          throw new Error('Нативный видеовывод недоступен.');
+        }
         await window.showDeckVlcOutput.open({
           bytes,
           location,
@@ -3480,7 +3528,13 @@
           blackout: !!msg.isBlackout
         });
         if (sequence === vlcOpenSequence) readyVlcKey = uniqueKey;
-      }).catch(error => reportVlcError(cue.title, error));
+      }).catch(error => {
+        if (sequence !== vlcOpenSequence) return;
+        currentVlcKey = null;
+        readyVlcKey = null;
+        startFallbackVideo(cue, msg);
+        console.warn('libVLC unavailable; using browser video fallback:', error);
+      });
     }
     let cursorHideTimeout = null;
 
@@ -3495,12 +3549,11 @@
     }
 
     document.addEventListener('mousemove', scheduleCursorHide);
-    window.showDeckVlcOutput.onFullscreenChange(fullscreen => {
+    window.showDeckVlcOutput?.onFullscreenChange?.(fullscreen => {
       nativeFullscreen = fullscreen;
       document.getElementById('fsPrompt').style.display = fullscreen ? 'none' : '';
-      if (fullscreen) {
-        scheduleCursorHide();
-      } else {
+      if (fullscreen) scheduleCursorHide();
+      else {
         clearTimeout(cursorHideTimeout);
         document.body.classList.remove('cursor-hidden');
       }
@@ -3571,6 +3624,12 @@
     window.renderState = function(msg) {
       blackout.style.display = msg.isBlackout ? 'block' : 'none';
       if (msg.overlayTimer) window.updateOverlayTimer(msg.overlayTimer);
+      if (fallbackVideo) {
+        fallbackVideo.muted = !!msg.muteOutput;
+        fallbackVideo.volume = Math.max(0, Math.min(1, Number(msg.volume ?? 1)));
+        fallbackVideo.loop = !!msg.cue?.loop;
+        if (msg.isBlackout) fallbackVideo.pause();
+      }
       if (readyVlcKey && readyVlcKey === currentVlcKey) {
         sendVlcAction({
           volume: msg.volume ?? 1,
@@ -3585,6 +3644,7 @@
         if (currentVlcKey) sendVlcAction({ action: 'stop' });
         currentVlcKey = null;
         readyVlcKey = null;
+        clearFallbackVideo();
         stage.innerHTML = '';
         currentVideoTitle = 'видео';
         currentCueSrc = null;
@@ -3603,6 +3663,7 @@
       if (currentVlcKey) sendVlcAction({ action: 'stop' });
       currentVlcKey = null;
       readyVlcKey = null;
+      clearFallbackVideo();
       stage.innerHTML = '';
       currentVideoTitle = msg.cue.title || 'видео';
 
@@ -3632,6 +3693,19 @@
     };
 
     window.videoAction = function(msg) {
+      if (fallbackVideo) {
+        if (msg.action === 'play') {
+          if (Number.isFinite(msg.time) && msg.time >= 0) fallbackVideo.currentTime = msg.time;
+          fallbackVideo.play().catch(error => reportVlcError(currentVideoTitle, error));
+        } else if (msg.action === 'pause') {
+          fallbackVideo.pause();
+        }
+        if (msg.action === 'volume' && Number.isFinite(msg.volume)) {
+          fallbackVideo.volume = Math.max(0, Math.min(1, msg.volume));
+        }
+        if (msg.action === 'loop') fallbackVideo.loop = !!msg.loop;
+        return;
+      }
       if (!currentVlcKey) return;
       const action = msg.action === 'volume' || msg.action === 'loop' ? undefined : msg.action;
       sendVlcAction({

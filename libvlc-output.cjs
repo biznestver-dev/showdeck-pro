@@ -139,6 +139,16 @@ class LibVlcOutput {
     this.loopEnabled = loop;
 
     if (this.api.playerPlay(this.player) !== 0) throw new Error('libVLC не смог начать воспроизведение.');
+    const playbackStartDeadline = Date.now() + 5000;
+    let playbackState = this.api.playerGetState(this.player);
+    while (playbackState !== 3 && playbackState !== 4 && playbackState !== 7 && Date.now() < playbackStartDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      playbackState = this.api.playerGetState(this.player);
+    }
+    if (playbackState !== 3 && playbackState !== 4) {
+      await this.releasePlayer();
+      throw new Error('libVLC не смог декодировать видеопоток за отведённое время.');
+    }
     if (timeMs > 0) this.api.playerSetTime(this.player, BigInt(Math.round(timeMs)));
     if (!playing) this.api.playerPause(this.player);
     if (blackout) this.setBlackout(true);
