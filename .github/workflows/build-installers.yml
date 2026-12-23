@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:
           - platform: macOS
-            os: macos-latest
+            os: macos-15-intel
             command: npm run dist:mac
             artifact: release/*.dmg
           - platform: Windows
@@ -45,7 +45,7 @@ jobs:
         run: npm ci
 
       - name: Download VLC runtime for macOS
-        if: matrix.os == 'macos-latest'
+        if: matrix.platform == 'macOS'
         shell: bash
         run: |
           archive="$RUNNER_TEMP/vlc-3.0.24-universal.dmg"
@@ -59,7 +59,7 @@ jobs:
           echo "VLC_RUNTIME_DIR=$mount/VLC.app/Contents/MacOS" >> "$GITHUB_ENV"
 
       - name: Download VLC runtime for Windows
-        if: matrix.os == 'windows-latest'
+        if: matrix.platform == 'Windows'
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'vlc-3.0.24-win64.zip'
