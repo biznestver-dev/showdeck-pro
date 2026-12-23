@@ -44,6 +44,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install macOS Koffi prebuilds
+        if: matrix.platform == 'macOS'
+        run: |
+          npm install --no-save --ignore-scripts --force \
+            @koromix/koffi-darwin-arm64@3.3.7 \
+            @koromix/koffi-darwin-x64@3.3.7
+
       - name: Download VLC runtime for macOS
         if: matrix.platform == 'macOS'
         shell: bash
@@ -86,6 +93,31 @@ jobs:
 
       - name: Build installer
         run: ${{ matrix.command }}
+
+      - name: Verify macOS Koffi architectures
+        if: matrix.platform == 'macOS'
+        shell: bash
+        run: |
+          mapfile -t apps < <(find release -type d -name 'ShowDeck Pro.app' -print | sort)
+          if [ "${#apps[@]}" -ne 2 ]; then
+            printf 'Expected two macOS app bundles, found %s\n' "${#apps[@]}" >&2
+            exit 1
+          fi
+          for app in "${apps[@]}"; do
+            arch=x64
+            if [[ "$app" == *"arm64"* ]]; then
+              arch=arm64
+            fi
+            node_dir=darwin_x64
+            if [[ "$arch" == arm64 ]]; then
+              node_dir=darwin_arm64
+            fi
+            npx --yes @electron/asar list "$app/Contents/Resources/app.asar" |
+              grep -q "/node_modules/@koromix/koffi-darwin-$arch/$node_dir/koffi.node" || {
+                printf '%s is missing the Koffi %s prebuild\n' "$app" "$arch" >&2
+                exit 1
+              }
+          done
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
